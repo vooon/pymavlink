@@ -152,6 +152,18 @@ if $cxx $flags -DMAV_NO_SIGNING -DTRY_SIGNING -fsyntax-only "$here/test/no_signi
 fi
 echo "MAV_NO_SIGNING: no hash in the program, and code that signs does not compile"
 
+# The library and the dialect as C++ modules, which the generator writes next to the headers:
+# a program that includes neither. The compiled modules go where the compiler is run.
+mkdir -p "$build/modules"
+(
+  cd "$build/modules"
+  rm -rf gcm.cache
+  $cxx $flags $checked -fmodules -O2 -c -x c++ "$build/cpp26/mav.cppm" -o mav.o
+  $cxx $flags $checked -fmodules -O2 -c -x c++ "$build/cpp26/common.cppm" -o common.o
+  $cxx $flags $checked -fmodules -O2 "$here/test/modules_test.cpp" mav.o common.o -o modules_test
+  ./modules_test
+)
+
 # The example: it must build and run.
 $cxx $flags $checked -O2 "$here/test/example.cpp" -o "$build/example"
 "$build/example" >/dev/null

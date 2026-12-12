@@ -523,6 +523,104 @@ def copy_fixed_headers(directory):
         shutil.copy(src, dest)
 
 
+MODULE_MAV = '''
+// The library as a C++ module: import mav;
+//
+// Generated, do not edit. It exports what the headers in mav/ declare, as they are. The
+// declarations stay attached to the global module, so a file may also include a header of
+// the library, before its imports. What the build switches choose (MAV_NO_SIGNING,
+// MAV_CRC_TABLES, MAV_WARN_...) is fixed when this file is compiled, for every importer.
+module;
+
+${{std_includes:#include <${name}>
+}}
+// As in mav/sha256.hpp.
+#if !defined(MAV_SHA256_PORTABLE) && defined(__SHA__) && defined(__SSE4_1__)
+#include <immintrin.h>
+#elif !defined(MAV_SHA256_PORTABLE) && defined(__ARM_FEATURE_SHA2) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#endif
+
+export module mav;
+
+export extern "C++" {
+${{headers:#include "mav/${name}"
+}}
+}
+
+// GCC 16.2 finds these two by name when it evaluates reflection code, also in a file that
+// only imports and has not included <meta>.
+export namespace std {
+using std::vector;
+namespace meta {
+using std::meta::reflect_constant_array;
+}
+}  // namespace std
+'''
+
+MODULE_DIALECT = '''
+// MAVLink dialect ${basename} as a C++ module: import mavlink.${basename};
+//
+// Generated, do not edit. It exports what ${basename}.hpp declares, the dialects that one
+// includes too, and the library (module mav). A module cannot export macros: for those of
+// ${basename}_features.hpp include that header.
+module;
+
+// Before the import of mav, which is the order in which GCC 16.2 takes both.
+#include <array>
+#include <cstdint>
+#include <span>
+
+#include "mav/annotations.hpp"
+#include "mav/entry.hpp"
+#include "mav/types.hpp"
+
+export module mavlink.${basename};
+
+export import mav;
+
+export extern "C++" {
+#include "${basename}.hpp"
+}
+'''
+
+# Headers that only tests need are not in the module.
+MODULE_SKIPS = ('check.hpp',)
+# Included under a condition; MODULE_MAV repeats it.
+CONDITIONAL_INCLUDES = {'immintrin.h', 'arm_neon.h'}
+
+
+def generate_modules(directory, xml_list):
+    '''write <directory>/mav.cppm and <directory>/<dialect>.cppm'''
+    t = mavtemplate.MAVTemplate()
+    srcpath = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'CPP26', 'include_v2.0', 'mav')
+    headers = sorted(h for h in FIXED_HEADERS if h not in MODULE_SKIPS)
+    std_includes = set()
+    for h in headers:
+        with open(os.path.join(srcpath, h), encoding='utf-8') as f:
+            depth = 0
+            for line in f:
+                word = line.split()[0] if line.split() else ''
+                if word in ('#if', '#ifdef', '#ifndef'):
+                    depth += 1
+                elif word == '#endif':
+                    depth -= 1
+                found = re.match(r'#include <([^>]+)>', line)
+                if not found:
+                    continue
+                if depth == 0:
+                    std_includes.add(found.group(1))
+                elif found.group(1) not in CONDITIONAL_INCLUDES:
+                    raise ValueError("C++26: %s includes <%s> under a condition the module file does not know"
+                                     % (h, found.group(1)))
+    with open(os.path.join(directory, 'mav.cppm'), mode='w', encoding='utf-8') as f:
+        t.write(f, MODULE_MAV, {'std_includes': [{'name': name} for name in sorted(std_includes)],
+                                'headers': [{'name': name} for name in headers]})
+    for xml in xml_list:
+        with open(os.path.join(directory, xml.basename + '.cppm'), mode='w', encoding='utf-8') as f:
+            t.write(f, MODULE_DIALECT, {'basename': xml.basename})
+
+
 CXX_KEYWORDS = frozenset('''
     alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl
     concept const consteval constexpr constinit const_cast continue contract_assert co_await co_return co_yield decltype
@@ -565,3 +663,4 @@ def generate(basename, xml_list):
         generate_dialect(basename, xml, by_name, enum_types, places)
         generate_features(basename, xml)
     copy_fixed_headers(basename)
+    generate_modules(basename, xml_list)

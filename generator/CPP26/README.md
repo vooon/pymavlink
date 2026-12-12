@@ -207,6 +207,27 @@ not break a build that treats warnings as errors. `-DMAV_WARN_DEPRECATED`,
 then warns where the program names something marked, and not where the library or code
 that goes through a dialect by reflection meets it.
 
+**As modules, for a try.** Next to the headers the generator writes `mav.cppm` (module
+`mav`, the library) and `<dialect>.cppm` (module `mavlink.<dialect>`, which also exports
+`mav`). They export what the headers declare, unchanged, so a program can use either:
+
+    import mavlink.common;
+
+A file that imports spends 0.45 s less in the compiler than one that includes the dialect
+and the library; code that the compiler instantiates in every file costs what it did. What
+to know, with GCC 16.2:
+
+- A header of the library, or any standard header, comes before the imports of a file,
+  never after.
+- The module files and the files that import them are built with the same
+  `-fno-exceptions` and `-fno-rtti`. The build switches (`MAV_NO_SIGNING`,
+  `MAV_CRC_TABLES`, `MAV_WARN_...`) are those of the module files, for every importer.
+- A module exports no macros: for `MAVLINK_HAS_...` include `<dialect>_features.hpp`.
+- For 32-bit ARM the compiler fails on a dialect module at `-Os`. Built at `-O2`, with
+  `-DMAV_CRC_NO_TABLES` to keep what `-Os` would choose, it works with importers at `-Os`
+  and gives the same code size.
+- ccache does not cache a compilation that uses modules.
+
 **Signing can be left out.** A program that encodes carries the code that signs and SHA-256
 with it, also if it never signs: about 1.1 KB on a Cortex-M. `-DMAV_NO_SIGNING`, given to
 every file of the program alike, leaves them out. `SigningLink` is then a type without a
@@ -296,6 +317,7 @@ definitions as the further ones.
 | `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
 | `marks_test.cpp`, `marks.xml` | deprecated, superseded and work in progress: the marks are read; no warning by default, and with `MAV_WARN_...` one for each marked thing the program names |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
+| `modules_test.cpp` | a program that only imports the generated modules: compile-time round trip, signed link, `visit` |
 | `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
 | `example.cpp` | the example builds and runs |
